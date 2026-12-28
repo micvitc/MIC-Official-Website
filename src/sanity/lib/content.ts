@@ -17,12 +17,17 @@ export interface SiteSettings {
   seoDescription: string;
   keywords: string[];
   shareImage: SiteImage;
+  /** Null while recruitment is closed. */
+  join: { label: string; href: string } | null;
 }
 
-type RawSettings = Omit<SiteSettings, "logo" | "shareImage" | "keywords"> & {
+type RawSettings = Omit<SiteSettings, "logo" | "shareImage" | "keywords" | "join"> & {
   logo: RawImage;
   shareImage: RawImage | null;
   keywords: string[] | null;
+  joinOpen?: boolean;
+  joinUrl?: string;
+  joinLabel?: string;
 };
 
 export async function getSettings(): Promise<SiteSettings> {
@@ -35,6 +40,7 @@ export async function getSettings(): Promise<SiteSettings> {
     logo: toImage(raw.logo, 600),
     shareImage: toImage(raw.shareImage ?? raw.logo, 1200),
     keywords: raw.keywords ?? [],
+    join: raw.joinOpen && raw.joinUrl ? { label: raw.joinLabel || "Join the club", href: raw.joinUrl } : null,
   };
 }
 
@@ -140,17 +146,34 @@ export interface Member {
   name: string;
   role: string;
   group: TeamGroup;
+  tenure: string;
   photo: SiteImage | null;
+  linkedin: string | null;
 }
 
-/** Members of the tenure chosen in Site settings. */
-export async function getTeam(): Promise<Member[]> {
-  const members = await sanityFetch<(Omit<Member, "photo"> & { photo: RawImage | null })[]>(
-    `*[_type == "teamMember" && tenure == *[_id == "siteSettings"][0].tenure] | order(order asc, name asc){
-      _id, name, role, group, "photo": select(defined(photo.asset) => photo${IMAGE})
+export interface Team {
+  /** Newest first. The first one is the current tenure. */
+  tenures: string[];
+  members: Member[];
+}
+
+/** The current tenure and every past one with people in it. A later tenure stays hidden while editors fill it in. */
+export async function getTeam(): Promise<Team> {
+  const { current, members } = await sanityFetch<{
+    current: string;
+    members: (Omit<Member, "photo"> & { photo: RawImage | null })[];
+  }>(
+    `{
+      "current": *[_id == "siteSettings"][0].tenure,
+      "members": *[_type == "teamMember" && tenure <= *[_id == "siteSettings"][0].tenure] | order(order asc, name asc){
+        _id, name, role, group, tenure, linkedin, "photo": select(defined(photo.asset) => photo${IMAGE})
+      }
     }`,
   );
-  return members.map((member) => ({ ...member, photo: member.photo && toImage(member.photo, 400) }));
+  return {
+    tenures: [...new Set([current, ...members.map((member) => member.tenure).sort().reverse()])],
+    members: members.map((member) => ({ ...member, photo: member.photo && toImage(member.photo, 400) })),
+  };
 }
 
 export interface Project {
@@ -162,19 +185,18 @@ export interface Project {
   codeUrl: string | null;
   demoUrl: string | null;
   screenshot: SiteImage | null;
-  ball: SiteImage;
+  ballColor: string | null;
 }
 
 export async function getProjects(): Promise<Project[]> {
-  const projects = await sanityFetch<(Omit<Project, "screenshot" | "ball"> & { screenshot: RawImage | null; ball: RawImage })[]>(
-    `*[_type == "project" && defined(ballImage.asset)] | order(order asc, title asc){
-      _id, title, status, description, "techStack": coalesce(techStack, []), codeUrl, demoUrl,
-      "screenshot": select(defined(screenshot.asset) => screenshot${IMAGE}), "ball": ballImage${IMAGE}
+  const projects = await sanityFetch<(Omit<Project, "screenshot"> & { screenshot: RawImage | null })[]>(
+    `*[_type == "project"] | order(order asc, title asc){
+      _id, title, status, description, "techStack": coalesce(techStack, []), codeUrl, demoUrl, ballColor,
+      "screenshot": select(defined(screenshot.asset) => screenshot${IMAGE})
     }`,
   );
   return projects.map((project) => ({
     ...project,
     screenshot: project.screenshot && toImage(project.screenshot, 1400),
-    ball: toImage(project.ball, 400),
   }));
 }
